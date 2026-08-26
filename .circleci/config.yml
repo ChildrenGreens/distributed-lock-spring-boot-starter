@@ -13,9 +13,13 @@ jobs:
       - image: cimg/openjdk:<< parameters.jdk-version >>  # Java base image (17/21/25)
     steps:
       - checkout  # Fetch repository code
+      - setup_remote_docker
       - run:
-          name: Build and test
-          command: mvn clean install -B -V
+          name: Verify Docker
+          command: docker info
+      - run:
+          name: Build and run unit/integration tests
+          command: mvn clean install -B -V -Pintegration-test
       - codecov/upload:
           file: "target/site/jacoco/jacoco.xml"
 

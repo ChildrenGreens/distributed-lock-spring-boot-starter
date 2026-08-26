@@ -19,10 +19,14 @@ import com.childrengreens.distributedlock.annotation.LockType;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
 import org.apache.curator.retry.ExponentialBackoffRetry;
-import org.apache.curator.test.TestingServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.TimeUnit;
@@ -30,15 +34,20 @@ import java.util.concurrent.TimeUnit;
 import static com.childrengreens.distributedlock.executor.LockIntegrationTestSupport.assertMutualExclusion;
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Testcontainers(disabledWithoutDocker = true)
 class ZookeeperDistributedLockExecutorIntegrationTest {
-    private static TestingServer server;
+    @Container
+    private static final GenericContainer<?> ZOOKEEPER = new GenericContainer<>(
+            DockerImageName.parse("zookeeper:3.9.4"))
+            .withExposedPorts(2181)
+            .waitingFor(Wait.forListeningPort());
+
     private static CuratorFramework firstClient;
     private static CuratorFramework secondClient;
     private static ZookeeperDistributedLockExecutor executor;
 
     @BeforeAll
     static void setUpClients() throws Exception {
-        server = new TestingServer();
         firstClient = createClient();
         secondClient = createClient();
         executor = new ZookeeperDistributedLockExecutor(firstClient);
@@ -51,9 +60,6 @@ class ZookeeperDistributedLockExecutorIntegrationTest {
         }
         if (secondClient != null) {
             secondClient.close();
-        }
-        if (server != null) {
-            server.close();
         }
     }
 
@@ -100,8 +106,9 @@ class ZookeeperDistributedLockExecutorIntegrationTest {
     }
 
     private static CuratorFramework createClient() throws Exception {
+        String connectString = ZOOKEEPER.getHost() + ":" + ZOOKEEPER.getMappedPort(2181);
         CuratorFramework client = CuratorFrameworkFactory.newClient(
-                server.getConnectString(), new ExponentialBackoffRetry(100, 3));
+                connectString, new ExponentialBackoffRetry(100, 3));
         client.start();
         client.blockUntilConnected(5, TimeUnit.SECONDS);
         return client;

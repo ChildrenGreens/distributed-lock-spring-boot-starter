@@ -64,31 +64,45 @@ public class EtcdDistributedLockExecutor extends AbstractThreadLocalLockExecutor
     @Override
     public boolean tryLock(String key, LockType lockType, long waitTime, long leaseTime, TimeUnit unit) throws Exception {
         long leaseSeconds = resolveLeaseSeconds(leaseTime, unit);
-        long leaseId = grantLease(leaseSeconds);
-        CloseableClient keepAliveClient = startKeepAliveIfNeeded(leaseId, waitTime, unit, leaseSeconds);
         ByteSequence lockName = ByteSequence.from(key, StandardCharsets.UTF_8);
-        CompletableFuture<LockResponse> future = lockClient.lock(lockName, leaseId);
+        long leaseId = grantLease(leaseSeconds);
+        CloseableClient keepAliveClient = null;
+        boolean acquired = false;
+        Throwable failure = null;
         try {
-            LockResponse response = waitTime < 0 ? future.get() : future.get(waitTime, unit);
-            closeKeepAlive(keepAliveClient);
-            keepAliveClient = null;
-            refreshLease(leaseId);
-            pushLock(key, lockType, new EtcdLockHolder(response.getKey(), leaseId));
+            keepAliveClient = leaseClient.keepAlive(leaseId, NOOP_KEEP_ALIVE_OBSERVER);
+            CompletableFuture<LockResponse> future = lockClient.lock(lockName, leaseId);
+            LockResponse response;
+            try {
+                response = waitTime < 0 ? future.get() : future.get(waitTime, unit);
+            } catch (TimeoutException ex) {
+                future.cancel(true);
+                return false;
+            }
+            pushLock(key, lockType, new EtcdLockHolder(response.getKey(), leaseId, keepAliveClient));
+            acquired = true;
             return true;
-        } catch (TimeoutException ex) {
-            future.cancel(true);
-            closeKeepAlive(keepAliveClient);
-            revokeLease(leaseId);
-            return false;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            closeKeepAlive(keepAliveClient);
-            revokeLease(leaseId);
+        } catch (Exception | Error ex) {
+            failure = ex;
             throw ex;
-        } catch (ExecutionException ex) {
-            closeKeepAlive(keepAliveClient);
-            revokeLease(leaseId);
-            throw ex;
+        } finally {
+            if (!acquired) {
+                try {
+                    cleanupLease(keepAliveClient, leaseId);
+                } catch (Exception cleanupFailure) {
+                    if (failure == null) {
+                        throw cleanupFailure;
+                    }
+                    failure.addSuppressed(cleanupFailure);
+                    if (cleanupFailure instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                } finally {
+                    if (failure instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
         }
     }
 
@@ -98,8 +112,11 @@ public class EtcdDistributedLockExecutor extends AbstractThreadLocalLockExecutor
         if (!(holder instanceof EtcdLockHolder lockHolder)) {
             return;
         }
-        lockClient.unlock(lockHolder.lockKey()).get();
-        revokeLease(lockHolder.leaseId());
+        try {
+            lockClient.unlock(lockHolder.lockKey()).get();
+        } finally {
+            cleanupLease(lockHolder.keepAliveClient(), lockHolder.leaseId());
+        }
     }
 
     private long grantLease(long leaseSeconds) throws ExecutionException, InterruptedException {
@@ -111,30 +128,19 @@ public class EtcdDistributedLockExecutor extends AbstractThreadLocalLockExecutor
         leaseClient.revoke(leaseId).get();
     }
 
-    private CloseableClient startKeepAliveIfNeeded(long leaseId, long waitTime, TimeUnit unit, long leaseSeconds) {
-        if (shouldKeepAlive(waitTime, unit, leaseSeconds)) {
-            return leaseClient.keepAlive(leaseId, NOOP_KEEP_ALIVE_OBSERVER);
-        }
-        return null;
-    }
-
-    private boolean shouldKeepAlive(long waitTime, TimeUnit unit, long leaseSeconds) {
-        if (waitTime < 0) {
-            return true;
-        }
-        long waitMillis = unit.toMillis(waitTime);
-        long leaseMillis = TimeUnit.SECONDS.toMillis(leaseSeconds);
-        return waitMillis >= leaseMillis;
-    }
-
     private void closeKeepAlive(CloseableClient keepAliveClient) {
         if (keepAliveClient != null) {
             keepAliveClient.close();
         }
     }
 
-    private void refreshLease(long leaseId) {
-        leaseClient.keepAliveOnce(leaseId);
+    private void cleanupLease(CloseableClient keepAliveClient, long leaseId)
+            throws ExecutionException, InterruptedException {
+        try {
+            closeKeepAlive(keepAliveClient);
+        } finally {
+            revokeLease(leaseId);
+        }
     }
 
     private long resolveLeaseSeconds(long leaseTime, TimeUnit unit) {
@@ -145,6 +151,6 @@ public class EtcdDistributedLockExecutor extends AbstractThreadLocalLockExecutor
         return Math.max(seconds, 1);
     }
 
-    private record EtcdLockHolder(ByteSequence lockKey, long leaseId) {
+    private record EtcdLockHolder(ByteSequence lockKey, long leaseId, CloseableClient keepAliveClient) {
     }
 }

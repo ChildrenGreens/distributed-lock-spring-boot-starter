@@ -43,7 +43,10 @@ public @interface DistributedLock {
     long waitTime() default 0;
 
     /**
-     * Lease duration for the lock. Non-positive means "use executor default".
+     * Redisson uses a fixed lease for positive values and its watchdog otherwise.
+     * ZooKeeper uses a session-bound lock and rejects positive values.
+     * Etcd renews the lease while waiting and holding the lock. Non-positive
+     * values select its default 30-second lease.
      */
     long leaseTime() default -1;
 

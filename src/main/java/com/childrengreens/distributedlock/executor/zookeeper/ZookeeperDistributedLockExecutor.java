@@ -36,6 +36,9 @@ public class ZookeeperDistributedLockExecutor extends AbstractThreadLocalLockExe
 
     @Override
     public boolean tryLock(String key, LockType lockType, long waitTime, long leaseTime, TimeUnit unit) throws Exception {
+        if (leaseTime > 0) {
+            throw new IllegalArgumentException("Zookeeper locks do not support a fixed lease time");
+        }
         InterProcessLock lock = resolveLock(key, lockType);
         boolean acquired;
         if (waitTime < 0) {

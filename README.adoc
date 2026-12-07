@@ -78,11 +78,17 @@ Annotate a method with +@DistributedLock+:
 import com.childrengreens.distributedlock.annotation.DistributedLock;
 import com.childrengreens.distributedlock.annotation.LockType;
 
-@DistributedLock(key = "#orderId", prefix = "order", waitTime = 3, leaseTime = 10, lockType = LockType.FAIR)
+@DistributedLock(key = "#orderId", prefix = "order", waitTime = 3, lockType = LockType.FAIR)
 public void process(String orderId) {
     // business logic
 }
 ----
+
+=== Timing semantics
+- +waitTime+ controls how long lock acquisition waits. A negative value waits indefinitely.
+- Redisson uses a fixed lease when +leaseTime+ is positive and its watchdog when it is non-positive.
+- Zookeeper locks are session-based and do not support a fixed lease. A positive +leaseTime+ is rejected.
+- Etcd keeps its lease alive while waiting and throughout the critical section, then stops keep-alive and revokes the lease on unlock. A non-positive +leaseTime+ uses a 30-second renewable lease.
 
 SpEL examples:
 [source,java]

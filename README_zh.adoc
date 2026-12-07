@@ -72,11 +72,17 @@ distributed:
 import com.childrengreens.distributedlock.annotation.DistributedLock;
 import com.childrengreens.distributedlock.annotation.LockType;
 
-@DistributedLock(key = "#orderId", prefix = "order", waitTime = 3, leaseTime = 10, lockType = LockType.FAIR)
+@DistributedLock(key = "#orderId", prefix = "order", waitTime = 3, lockType = LockType.FAIR)
 public void process(String orderId) {
     // business logic
 }
 ----
+
+=== 时间语义
+- +waitTime+ 控制获取锁的最长等待时间，负数表示无限等待。
+- Redisson 在 +leaseTime+ 为正数时使用固定租约，非正数时使用 watchdog 自动续期。
+- Zookeeper 锁与会话绑定，不支持固定租约；传入正数 +leaseTime+ 会被拒绝。
+- Etcd 在等待锁和执行业务期间持续续租，解锁时停止续租并撤销租约；非正数 +leaseTime+ 使用默认 30 秒可续期租约。
 
 SpEL 示例：
 [source,java]

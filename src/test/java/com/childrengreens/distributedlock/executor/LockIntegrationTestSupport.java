@@ -32,21 +32,29 @@ public final class LockIntegrationTestSupport {
     public static void assertMutualExclusion(DistributedLockExecutor first,
                                              DistributedLockExecutor second,
                                              String key) throws Exception {
+        assertMutualExclusion(first, second, key, 5);
+    }
+
+    public static void assertMutualExclusion(DistributedLockExecutor first,
+                                             DistributedLockExecutor second,
+                                             String key,
+                                             long leaseSeconds) throws Exception {
         ExecutorService worker = Executors.newSingleThreadExecutor();
         boolean firstLocked = false;
+        long leaseMillis = TimeUnit.SECONDS.toMillis(leaseSeconds);
         try {
-            firstLocked = first.tryLock(key, LockType.REENTRANT, 1, 5, TimeUnit.SECONDS);
+            firstLocked = first.tryLock(key, LockType.REENTRANT, 1000, leaseMillis, TimeUnit.MILLISECONDS);
             assertThat(firstLocked).isTrue();
 
             Future<Boolean> blockedAttempt = worker.submit(
-                    () -> second.tryLock(key, LockType.REENTRANT, 250, 5, TimeUnit.MILLISECONDS));
+                    () -> second.tryLock(key, LockType.REENTRANT, 250, leaseMillis, TimeUnit.MILLISECONDS));
             assertThat(blockedAttempt.get(5, TimeUnit.SECONDS)).isFalse();
 
             first.unlock(key, LockType.REENTRANT);
             firstLocked = false;
 
             Future<Boolean> acquiredAfterRelease = worker.submit(() -> {
-                boolean acquired = second.tryLock(key, LockType.REENTRANT, 2, 5, TimeUnit.SECONDS);
+                boolean acquired = second.tryLock(key, LockType.REENTRANT, 2000, leaseMillis, TimeUnit.MILLISECONDS);
                 if (acquired) {
                     second.unlock(key, LockType.REENTRANT);
                 }

@@ -15,6 +15,7 @@
  */
 package com.childrengreens.distributedlock.executor.etcd;
 
+import com.childrengreens.distributedlock.annotation.LockType;
 import io.etcd.jetcd.Client;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,7 +26,13 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
 import static com.childrengreens.distributedlock.executor.LockIntegrationTestSupport.assertMutualExclusion;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
 class EtcdDistributedLockExecutorIntegrationTest {
@@ -68,5 +75,28 @@ class EtcdDistributedLockExecutorIntegrationTest {
                 new EtcdDistributedLockExecutor(firstClient),
                 new EtcdDistributedLockExecutor(secondClient),
                 "integration-etcd-lock");
+    }
+
+    @Test
+    void keepsLockAliveBeyondConfiguredLeaseTime() throws Exception {
+        String key = "integration-etcd-keep-alive";
+        EtcdDistributedLockExecutor first = new EtcdDistributedLockExecutor(firstClient);
+        EtcdDistributedLockExecutor second = new EtcdDistributedLockExecutor(secondClient);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        boolean firstLocked = false;
+        try {
+            firstLocked = first.tryLock(key, LockType.REENTRANT, 1, 1, TimeUnit.SECONDS);
+            assertThat(firstLocked).isTrue();
+
+            Future<Boolean> attemptAfterLease = worker.submit(
+                    () -> second.tryLock(key, LockType.REENTRANT, 1500, 1, TimeUnit.MILLISECONDS));
+
+            assertThat(attemptAfterLease.get(5, TimeUnit.SECONDS)).isFalse();
+        } finally {
+            if (firstLocked) {
+                first.unlock(key, LockType.REENTRANT);
+            }
+            worker.shutdownNow();
+        }
     }
 }

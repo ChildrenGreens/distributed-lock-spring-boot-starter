@@ -40,7 +40,7 @@ class ZookeeperDistributedLockExecutorIntegrationTest {
     private static final GenericContainer<?> ZOOKEEPER = new GenericContainer<>(
             DockerImageName.parse("zookeeper:3.9.4"))
             .withExposedPorts(2181)
-            .waitingFor(Wait.forListeningPort());
+            .waitingFor(Wait.forLogMessage(".*binding to port .*2181.*\\n", 1));
 
     private static CuratorFramework firstClient;
     private static CuratorFramework secondClient;
@@ -68,7 +68,8 @@ class ZookeeperDistributedLockExecutorIntegrationTest {
         assertMutualExclusion(
                 new ZookeeperDistributedLockExecutor(firstClient),
                 new ZookeeperDistributedLockExecutor(secondClient),
-                "integration:zookeeper:lock");
+                "integration:zookeeper:lock",
+                0);
     }
 
     @Test
@@ -110,7 +111,10 @@ class ZookeeperDistributedLockExecutorIntegrationTest {
         CuratorFramework client = CuratorFrameworkFactory.newClient(
                 connectString, new ExponentialBackoffRetry(100, 3));
         client.start();
-        client.blockUntilConnected(5, TimeUnit.SECONDS);
+        if (!client.blockUntilConnected(10, TimeUnit.SECONDS)) {
+            client.close();
+            throw new IllegalStateException("Failed to connect to the Zookeeper test container");
+        }
         return client;
     }
 }
